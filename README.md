@@ -2,6 +2,8 @@
 
 Pokédex feita com **Angular 19** e **Ionic 8**, consumindo a [PokéAPI](https://pokeapi.co/): todas as espécies, busca por nome ou número e ficha de cada Pokémon.
 
+🔗 **Demo:** https://pokedex-gontijo.vercel.app
+
 ## Funcionalidades
 - Lista de todas as espécies em ordem da Pokédex Nacional, com rolagem infinita
 - Busca por parte do nome ("char") ou pelo número ("25")
