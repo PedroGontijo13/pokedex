@@ -58,12 +58,26 @@
         }
       </ul>
 
+      @if (moreFailed()) {
+        <div class="message" role="alert">
+          <p>Não deu para carregar mais Pokémon.</p>
+          <button type="button" class="button" (click)="retryMore()">Tentar de novo</button>
+        </div>
+      }
+
       <ion-infinite-scroll
         threshold="400px"
-        [disabled]="!!query() || exhausted()"
+        [disabled]="!!query() || exhausted() || moreFailed()"
         (ionInfinite)="loadMore($event)"
       >
-        <ion-infinite-scroll-content loadingSpinner="dots"></ion-infinite-scroll-content>
+        @if (moreFailed()) {
+        <div class="message" role="alert">
+          <p>Não deu para carregar mais Pokémon.</p>
+          <button type="button" class="button" (click)="retryMore()">Tentar de novo</button>
+        </div>
+      }
+
+      <ion-infinite-scroll-content loadingSpinner="dots"></ion-infinite-scroll-content>
       </ion-infinite-scroll>
     }
 

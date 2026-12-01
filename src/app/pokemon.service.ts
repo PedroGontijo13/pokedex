@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable, forkJoin, map, of, shareReplay, switchMap } from 'rxjs';
+import { Observable, catchError, forkJoin, map, of, shareReplay, switchMap, tap } from 'rxjs';
 
 const API = 'https://pokeapi.co/api/v2';
 const ARTWORK =
@@ -44,11 +44,12 @@ export const titleCase = (slug: string) =>
 
 const SPRITE_ORDER = ['front_default', 'back_default', 'front_shiny', 'back_shiny'];
 
-function toPokemon(api: ApiPokemon): Pokemon {
+function toPokemon(api: ApiPokemon, ref: PokemonRef): Pokemon {
   return {
     id: api.id,
-    slug: api.name,
-    name: titleCase(api.name),
+    // The species name, not the form name the API returns ("deoxys-normal").
+    slug: ref.slug,
+    name: titleCase(ref.slug),
     image: `${ARTWORK}${api.id}.png`,
     types: api.types.map((entry) => entry.type.name),
     // The API reports decimetres and hectograms.
@@ -65,10 +66,37 @@ function toPokemon(api: ApiPokemon): Pokemon {
   };
 }
 
+/** Writes a search term the way the API writes names: "Mr. Mime" -> "mr-mime". */
+export function toSlug(term: string): string {
+  return term
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[.'’:]/g, '')
+    .replace(/[\s-]+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+/** Accepts a number ("25", "#025") or any part of a name ("char"). */
+export function matchRefs(index: PokemonRef[], term: string): PokemonRef[] {
+  const query = term.trim().replace(/^#/, '');
+  if (!query) return [];
+  if (/^\d+$/.test(query)) return index.filter((entry) => entry.id === Number(query));
+
+  const slug = toSlug(query);
+  if (!slug) return [];
+  return [
+    ...index.filter((entry) => entry.slug.startsWith(slug)),
+    ...index.filter((entry) => !entry.slug.startsWith(slug) && entry.slug.includes(slug)),
+  ];
+}
+
 @Injectable({ providedIn: 'root' })
 export class PokemonService {
   private http = inject(HttpClient);
-  private cache = new Map<string, Observable<Pokemon>>();
+  // Only finished answers are kept, so an abandoned search cancels its requests.
+  private cache = new Map<number, Pokemon>();
 
   /** Every species, in National Dex order. One small request, shared by browsing and search. */
   readonly index$: Observable<PokemonRef[]> = this.http
@@ -86,44 +114,32 @@ export class PokemonService {
       shareReplay({ bufferSize: 1, refCount: false })
     );
 
-  get(id: number): Observable<Pokemon> {
-    const key = String(id);
-    let request = this.cache.get(key);
-    if (!request) {
-      request = this.http.get<ApiPokemon>(`${API}/pokemon/${id}`).pipe(
-        map(toPokemon),
-        shareReplay({ bufferSize: 1, refCount: false })
-      );
-      this.cache.set(key, request);
-      // A failed request must not stay cached, or a retry would replay the error.
-      request.subscribe({ error: () => this.cache.delete(key) });
-    }
-    return request;
-  }
-
-  getMany(refs: PokemonRef[]): Observable<Pokemon[]> {
-    return refs.length === 0 ? of([]) : forkJoin(refs.map((ref) => this.get(ref.id)));
-  }
-
-  /** Accepts a number ("25", "#025") or any part of a name ("char"). */
-  search(term: string): Observable<PokemonRef[]> {
-    const query = term.trim().toLowerCase().replace(/^#/, '');
-    if (!query) return of([]);
-    const asNumber = /^\d+$/.test(query) ? Number(query) : null;
-    const slugQuery = query.replace(/\s+/g, '-');
-
-    return this.index$.pipe(
-      map((index) =>
-        asNumber !== null
-          ? index.filter((entry) => entry.id === asNumber)
-          : [
-              ...index.filter((entry) => entry.slug.startsWith(slugQuery)),
-              ...index.filter(
-                (entry) => !entry.slug.startsWith(slugQuery) && entry.slug.includes(slugQuery)
-              ),
-            ]
-      )
+  get(ref: PokemonRef): Observable<Pokemon> {
+    const cached = this.cache.get(ref.id);
+    if (cached) return of(cached);
+    return this.http.get<ApiPokemon>(`${API}/pokemon/${ref.id}`).pipe(
+      map((api) => toPokemon(api, ref)),
+      tap((pokemon) => this.cache.set(ref.id, pokemon))
     );
+  }
+
+  /**
+   * Loads several at once. One failed request does not discard the others;
+   * it only errors when nothing at all could be loaded.
+   */
+  getMany(refs: PokemonRef[]): Observable<Pokemon[]> {
+    if (refs.length === 0) return of([]);
+    return forkJoin(refs.map((ref) => this.get(ref).pipe(catchError(() => of(null))))).pipe(
+      map((results) => {
+        const loaded = results.filter((pokemon): pokemon is Pokemon => pokemon !== null);
+        if (loaded.length === 0) throw new Error('No Pokémon could be loaded');
+        return loaded;
+      })
+    );
+  }
+
+  search(term: string): Observable<PokemonRef[]> {
+    return this.index$.pipe(map((index) => matchRefs(index, term)));
   }
 
   /** Resolves a route parameter (id or name) to a Pokémon, or null when it does not exist. */
@@ -133,9 +149,9 @@ export class PokemonService {
       map((index) =>
         /^\d+$/.test(value)
           ? index.find((entry) => entry.id === Number(value))
-          : index.find((entry) => entry.slug === value)
+          : index.find((entry) => entry.slug === toSlug(value))
       ),
-      switchMap((ref) => (ref ? this.get(ref.id) : of(null)))
+      switchMap((ref) => (ref ? this.get(ref) : of(null)))
     );
   }
 }

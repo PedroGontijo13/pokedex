@@ -18,6 +18,7 @@ Angular 19 (componentes standalone, signals e o novo controle de fluxo `@if`/`@f
 npm install
 npm start        # http://localhost:4200
 npm run build    # gera a pasta www/
+npm test         # testes do serviço e da busca (Karma)
 ```
 
 Projeto de fã, sem vínculo com a Nintendo, a Game Freak ou a The Pokémon Company.
