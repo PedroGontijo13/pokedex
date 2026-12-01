@@ -1,56 +1,89 @@
-<ion-header [translucent]="true">
-  <ion-toolbar color="danger">
-    <ion-img class="pokemon-logo" src="./../../assets/img/pokemon-logo.png">
-    </ion-img>
-  </ion-toolbar>
-</ion-header>
-<ion-content [fullscreen]="true">
-  <ion-searchbar
-    placeholder="Search Pokemon"
-    (ionChange)="onSearchChange($event)"
-  ></ion-searchbar>
-  <ion-list *ngIf="pokemon.length === 0">
-    <ion-item *ngFor="let i of [1,2,3,4,5]">
-      <ion-avatar slot="start">
-        <ion-skeleton-text animated></ion-skeleton-text>
-      </ion-avatar>
-      <ion-label class="ion-text-capitalize">
-        <h2>
-          <ion-skeleton-text animated style="width: 50%"></ion-skeleton-text>
-        </h2>
-        <p>
-          <ion-skeleton-text animated style="width: 20%"></ion-skeleton-text>
-        </p>
-      </ion-label>
-    </ion-item>
-  </ion-list>
-  <ion-card>
-    <ion-card-header color="danger">
-      <ion-card-title>Pokemon</ion-card-title>
-      <ion-card-subtitle>Escolha o seu</ion-card-subtitle>
-    </ion-card-header>
-    <ion-card-content>
-      <ion-list>
-        <ion-item
-          *ngFor="let poke of pokemon;"
-          [routerLink]="['/details',poke.pokeIndex]"
-        >
-          <ion-thumbnail slot="start">
-            <img [src]="poke.image" />
-          </ion-thumbnail>
-          <h2>{{ poke.name }}</h2>
-          <p>#{{ poke.pokeIndex }}</p>
-        </ion-item>
-      </ion-list>
-    </ion-card-content>
-  </ion-card>
+<ion-content>
+  <div class="page">
+    <header class="masthead">
+      <h1>Pokédex</h1>
+      @if (total() > 0) {
+        <p>{{ total() | number: '1.0-0' : 'pt-BR' }} espécies, da primeira à mais recente.</p>
+      }
+    </header>
 
-  <ion-infinite-scroll (ionInfinite)="load(true, $event)">
-    <ion-infinite-scroll-content
-      loadingSpinner="bubbles"
-      loadingText="Loading
- more Pokemon..."
-    >
-    </ion-infinite-scroll-content>
-  </ion-infinite-scroll>
+    <ion-searchbar
+      class="search"
+      placeholder="Busque por nome ou número"
+      inputmode="search"
+      [debounce]="0"
+      (ionInput)="onSearch($event)"
+      aria-label="Buscar Pokémon por nome ou número"
+    ></ion-searchbar>
+
+    @if (status() === 'error') {
+      <div class="message" role="alert">
+        <h2>A lista não carregou</h2>
+        <p>A PokéAPI não respondeu. Confira sua conexão e tente de novo.</p>
+        <button type="button" class="button" (click)="retry()">Tentar de novo</button>
+      </div>
+    } @else if (status() === 'loading') {
+      <ul class="grid" aria-busy="true" aria-label="Carregando">
+        @for (item of skeletons; track $index) {
+          <li class="card card--skeleton"></li>
+        }
+      </ul>
+    } @else {
+      @if (query()) {
+        <p class="count" role="status">
+          @if (matches() === 0) {
+            Nenhum Pokémon corresponde a “{{ query() }}”. Tente parte do nome ou o número.
+          } @else if (matches() > pokemon().length) {
+            Mostrando {{ pokemon().length }} de {{ matches() }} resultados. Digite mais letras para refinar.
+          } @else {
+            {{ matches() }} {{ matches() === 1 ? 'resultado' : 'resultados' }}
+          }
+        </p>
+      }
+
+      <ul class="grid">
+        @for (poke of pokemon(); track poke.id) {
+          <li>
+            <a class="card" [attr.data-type]="poke.types[0]" [routerLink]="['/details', poke.id]">
+              <span class="card__number">{{ dexNumber(poke.id) }}</span>
+              <img [src]="poke.image" [alt]="''" loading="lazy" width="200" height="200" />
+              <span class="card__name">{{ poke.name }}</span>
+              <span class="card__types">
+                @for (type of poke.types; track type) {
+                  <span class="chip">{{ typeLabel(type) }}</span>
+                }
+              </span>
+            </a>
+          </li>
+        }
+      </ul>
+
+      @if (moreFailed()) {
+        <div class="message" role="alert">
+          <p>Não deu para carregar mais Pokémon.</p>
+          <button type="button" class="button" (click)="retryMore()">Tentar de novo</button>
+        </div>
+      }
+
+      <ion-infinite-scroll
+        threshold="400px"
+        [disabled]="!!query() || exhausted() || moreFailed()"
+        (ionInfinite)="loadMore($event)"
+      >
+        @if (moreFailed()) {
+        <div class="message" role="alert">
+          <p>Não deu para carregar mais Pokémon.</p>
+          <button type="button" class="button" (click)="retryMore()">Tentar de novo</button>
+        </div>
+      }
+
+      <ion-infinite-scroll-content loadingSpinner="dots"></ion-infinite-scroll-content>
+      </ion-infinite-scroll>
+    }
+
+    <footer class="credits">
+      Projeto de fã, sem vínculo com a Nintendo, a Game Freak ou a The Pokémon Company. Dados e
+      imagens da <a href="https://pokeapi.co/" target="_blank" rel="noopener noreferrer">PokéAPI</a>.
+    </footer>
+  </div>
 </ion-content>
