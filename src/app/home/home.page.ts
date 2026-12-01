@@ -1,52 +1,120 @@
-import { Component, OnInit, ViewChild } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
-import { IonicModule } from '@ionic/angular';
-import { RouterModule } from '@angular/router';
-import { IonInfiniteScroll } from '@ionic/angular';
-import { PokemonService } from '../pokemon-service.service';
+import { Component, OnInit, inject, signal } from '@angular/core';
+import { DecimalPipe } from '@angular/common';
+import { RouterLink } from '@angular/router';
+import {
+  IonContent,
+  IonInfiniteScroll,
+  IonInfiniteScrollContent,
+  IonSearchbar,
+} from '@ionic/angular/standalone';
+import { Subject, catchError, debounceTime, distinctUntilChanged, of, switchMap, tap } from 'rxjs';
+import { Pokemon, PokemonRef, PokemonService } from '../pokemon.service';
+import { dexNumber, typeLabel } from '../shared/labels';
+
+const PAGE_SIZE = 24;
+
 @Component({
   selector: 'app-home',
   templateUrl: './home.page.html',
   styleUrls: ['./home.page.scss'],
-  standalone: true,
-  imports: [IonicModule, CommonModule, FormsModule, RouterModule]
+  imports: [RouterLink, DecimalPipe, IonContent, IonInfiniteScroll, IonInfiniteScrollContent, IonSearchbar],
 })
 export class HomePage implements OnInit {
-  @ViewChild(IonInfiniteScroll) infinite!: IonInfiniteScroll;
-  private offset: number = 0;
-  public pokemon: any[] = [];
-  constructor(private pokemonService: PokemonService) { }
+  private service = inject(PokemonService);
+  private index: PokemonRef[] = [];
+  private queries = new Subject<string>();
+
+  /** The Pokémon on screen: a growing page while browsing, the matches while searching. */
+  readonly pokemon = signal<Pokemon[]>([]);
+  readonly status = signal<'loading' | 'ready' | 'error'>('loading');
+  readonly query = signal('');
+  readonly total = signal(0);
+  readonly matches = signal(0);
+  readonly exhausted = signal(false);
+  readonly skeletons = Array.from({ length: 12 });
+
+  readonly dexNumber = dexNumber;
+  readonly typeLabel = typeLabel;
+
   ngOnInit(): void {
-    this.load();
+    this.start();
+
+    this.queries
+      .pipe(
+        debounceTime(250),
+        distinctUntilChanged(),
+        tap((term) => {
+          this.query.set(term);
+          this.status.set('loading');
+        }),
+        switchMap((term) => {
+          if (!term) {
+            this.matches.set(0);
+            return this.service.getMany(this.index.slice(0, PAGE_SIZE)).pipe(catchError(() => of(null)));
+          }
+          return this.service.search(term).pipe(
+            tap((refs) => this.matches.set(refs.length)),
+            switchMap((refs) => this.service.getMany(refs.slice(0, PAGE_SIZE))),
+            catchError(() => of(null))
+          );
+        })
+      )
+      .subscribe((result) => this.show(result));
   }
-  public load(loadMore = false, event?: any) {
-    if (loadMore) {
-      this.offset += 25;
-    }
-    this.pokemonService.getAll(this.offset).subscribe(res => {
-      this.pokemon = [...this.pokemon, ...res];
-      console.log(this.pokemon);
-      if (event) {
-        event.taget.complete();
-      }
-      // Optional
-      if (this.offset === 125) {
-        this.infinite.disabled = true;
-      }
-    });
+
+  start(): void {
+    this.status.set('loading');
+    this.service.index$
+      .pipe(
+        tap((index) => {
+          this.index = index;
+          this.total.set(index.length);
+        }),
+        switchMap((index) => this.service.getMany(index.slice(0, PAGE_SIZE))),
+        catchError(() => of(null))
+      )
+      .subscribe((result) => this.show(result));
   }
-  public onSearchChange(e: any) {
-    let value = e.detail.value;
-    console.log(value);
-    if (value === '') {
-      this.offset = 0;
-      this.load();
+
+  private show(result: Pokemon[] | null): void {
+    if (result === null) {
+      this.status.set('error');
       return;
     }
-    this.pokemonService.find(value).subscribe({
-      next: (res) => { this.pokemon = [res] },
-      error: (err) => { this.pokemon = [] }
-    });
+    this.pokemon.set(result);
+    this.exhausted.set(result.length >= this.index.length);
+    this.status.set('ready');
+  }
+
+  onSearch(event: CustomEvent): void {
+    this.queries.next(String(event.detail.value ?? '').trim());
+  }
+
+  retry(): void {
+    if (this.index.length === 0) this.start();
+    else {
+      const term = this.query();
+      this.status.set('loading');
+      const source = term
+        ? this.service.search(term).pipe(switchMap((refs) => this.service.getMany(refs.slice(0, PAGE_SIZE))))
+        : this.service.getMany(this.index.slice(0, PAGE_SIZE));
+      source.pipe(catchError(() => of(null))).subscribe((result) => this.show(result));
+    }
+  }
+
+  loadMore(event: Event): void {
+    const scroller = event.target as HTMLIonInfiniteScrollElement;
+    const shown = this.pokemon().length;
+    this.service
+      .getMany(this.index.slice(shown, shown + PAGE_SIZE))
+      .pipe(catchError(() => of([] as Pokemon[])))
+      .subscribe((next) => {
+        // Ignore a page that arrives after the user started a search.
+        if (!this.query() && this.pokemon().length === shown) {
+          this.pokemon.update((current) => [...current, ...next]);
+          this.exhausted.set(this.pokemon().length >= this.index.length);
+        }
+        scroller.complete();
+      });
   }
 }
